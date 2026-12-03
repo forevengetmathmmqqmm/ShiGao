@@ -1,5 +1,5 @@
 import { ChatPromptTemplate } from "@langchain/core/prompts";
-import { interviewPrompt } from "@/lib/story-prompt";
+import { interviewPrompt, startPrompt } from "@/lib/story-prompt";
 import { ingestDraft, recallSetting } from "@/lib/story-rag";
 import { toTextStream } from "@/lib/llm-stream";
 import { BookDraftSchema } from "@/lib/story-schema";
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const draft = BookDraftSchema.parse(body.draft);
-    console.log("🚀 ~ POST ~ draft:", draft)
+    const modelId = typeof body.modelId === "string" ? body.modelId : undefined;
     const userInput = String(body.userInput ?? "").trim();
     if (!userInput) {
       return Response.json({ error: "userInput 不能为空", retryable: false }, { status: 400 });
@@ -41,18 +41,23 @@ export async function POST(req: Request) {
         .map((msg) => `${msg.role === "user" ? "用户" : "拾稿"}：${msg.content}`)
         .join("\n") || "（暂无）";
 
-    // 把 interviewPrompt 中 {phase}/{draftJson}/{chatHistory} 等占位符编译成可填充的模板；
-    // 这里只创建模板对象，不会调用模型，真正替换占位符在下面的 format() 中完成。
-    const prompt = ChatPromptTemplate.fromTemplate(interviewPrompt);
-    console.log("🚀 ~ POST ~ prompt:", prompt)
-    const filled = await prompt.format({
-      phase: draft.phase,
-      // 对话历史由上面的格式化文本单独提供，注入时将其移除以免重复。
-      draftJson: JSON.stringify({ ...draft, chatHistory: undefined, ragContext: context }),
-      chatHistory,
+    // 首次引导用 startPrompt：用户脑洞原文放在最前面，与系统指令分区明确分隔。
+    // 其余访谈继续用 interviewPrompt，沿用阶段/设定/对话历史的填充方式。
+    const isStart = body.mode === "start";
+    const prompt = ChatPromptTemplate.fromTemplate(isStart ? startPrompt : interviewPrompt);
+    const filled = isStart
+      ? await prompt.format({ userIdea: userInput })
+      : await prompt.format({
+          phase: draft.phase,
+          // 对话历史由上面的格式化文本单独提供，注入时将其移除以免重复。
+          draftJson: JSON.stringify({ ...draft, chatHistory: undefined, ragContext: context }),
+          chatHistory,
+          userInput,
+        });
+    const stream = await guardedLlm((llm) => llm.stream(filled), {
+      temperature: 0.6,
+      modelId,
     });
-    console.log("🚀 ~ POST ~ filled:", filled)
-    const stream = await guardedLlm((llm) => llm.stream(filled), { temperature: 0.6 });
     // 转换为文本流并关闭缓存，确保浏览器逐块接收。
     return new Response(toTextStream(stream), {
       headers: {

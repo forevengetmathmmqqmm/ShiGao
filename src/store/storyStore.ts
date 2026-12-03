@@ -5,6 +5,8 @@ import { persist } from "zustand/middleware";
 /** 书稿状态及其更新操作，所有变更都会落到 draft 上以便统一持久化。 */
 interface StoryState {
   draft: BookDraft;
+  selectedModelId: string;
+  setSelectedModelId: (id: string) => void;
   setPhase: (p: Phase) => void;
   setRawIdea: (idea: string) => void;
   addWorldItem: (key: string, val: string) => void;
@@ -39,6 +41,8 @@ export const useStoryStore = create<StoryState>()(
   persist(
     (set) => ({
       draft: initDraft,
+      selectedModelId: "qwen-omni",
+      setSelectedModelId: (id) => set({ selectedModelId: id }),
       setPhase: (p) => set((s) => ({ draft: { ...s.draft, phase: p } })),
       setRawIdea: (idea) => set((s) => ({ draft: { ...s.draft, rawIdea: idea } })),
       addWorldItem: (k, v) => set((s) => ({ draft: { ...s.draft, worldSetting: { ...s.draft.worldSetting, [k]: v } } })),

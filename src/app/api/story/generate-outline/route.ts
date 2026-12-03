@@ -14,10 +14,12 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
     const draft = BookDraftSchema.parse(body.draft);
+    const modelId = typeof body.modelId === "string" ? body.modelId : undefined;
     const outline = await generateStructured(
       outlinePrompt,
       { draftJson: JSON.stringify(draft) },
-      OutlineNodeSchema.array()
+      OutlineNodeSchema.array(),
+      modelId
     );
     return Response.json({ outline });
   } catch (error) {

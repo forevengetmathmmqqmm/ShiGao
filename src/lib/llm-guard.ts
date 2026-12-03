@@ -1,5 +1,7 @@
 import { ChatOpenAI } from "@langchain/openai";
 import { isRateLimitError, shouldRetry } from "./api-error";
+import { createChatModel, resolveFallbackId, resolveModelId } from "./model-registry";
+import type { ModelId } from "./model-catalog";
 
 /** 休眠指定毫秒数，用于节流和限流退避。 */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -45,52 +47,27 @@ function getRetryAfter(error: unknown): number | undefined {
 }
 
 /**
- * 创建 ChatOpenAI 实例。
- * fallback 使用独立的模型/密钥/地址配置，未单独配置密钥时回退到主模型的凭据。
- * maxRetries 设为 0：重试策略统一由 guardedLlm 控制。
- */
-function createModel(kind: "primary" | "fallback", temperature: number, timeout: number) {
-  if (kind === "fallback") {
-    return new ChatOpenAI({
-      model: process.env.LLM_FALLBACK_MODEL,
-      apiKey: process.env.LLM_FALLBACK_API_KEY || process.env.OPENAI_API_KEY,
-      configuration: { baseURL: process.env.LLM_FALLBACK_BASE_URL || process.env.OPENAI_BASE_URL },
-      temperature,
-      maxRetries: 0,
-      timeout,
-    });
-  }
-  return new ChatOpenAI({
-    model: process.env.LLM_MODEL,
-    apiKey: process.env.OPENAI_API_KEY,
-    configuration: { baseURL: process.env.OPENAI_BASE_URL },
-    temperature,
-    maxRetries: 0,
-    timeout,
-  });
-}
-
-/**
  * 统一的 LLM 调用入口：串行节流 + 限流重试 + 备用模型降级。
  * @param run 实际发起模型调用的函数，由调用方决定 invoke 还是 stream。
- * @param options temperature 与单次请求超时时间。
+ * @param options temperature、超时时间，以及本次请求使用的 modelId。
  */
 export async function guardedLlm<T>(
   run: (model: ChatOpenAI) => Promise<T>,
-  options?: { temperature?: number; timeout?: number }
+  options?: { temperature?: number; timeout?: number; modelId?: string }
 ): Promise<T> {
   const temperature = options?.temperature ?? 0.6;
   const timeout = options?.timeout ?? 60000;
-  const hasFallback = Boolean(process.env.LLM_FALLBACK_MODEL);
+  // 非法或未配置密钥的 modelId 会自动回退到默认模型。
+  const primaryId = resolveModelId(options?.modelId);
+  const fallbackId = resolveFallbackId(primaryId);
 
   return enqueue(async () => {
     let lastError: unknown;
 
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       try {
-        return await run(createModel("primary", temperature, timeout));
+        return await run(createChatModel(primaryId, temperature, timeout));
       } catch (error) {
-        console.log("🚀 ~ guardedLlm ~ error:", error)
         lastError = error;
         // 可重试错误（限流/5xx/超时/网络）才重试；达到最大次数或请求本身有误则跳出。
         if (attempt === MAX_ATTEMPTS - 1 || !shouldRetry(error)) break;
@@ -102,9 +79,9 @@ export async function guardedLlm<T>(
     }
 
     // 主模型持续失败时，尝试切换到备用模型（含余额不足，备用可能用不同的 key）。
-    if (hasFallback && (shouldRetry(lastError) || isRateLimitError(lastError))) {
+    if (fallbackId && (shouldRetry(lastError) || isRateLimitError(lastError))) {
       try {
-        return await run(createModel("fallback", temperature, timeout));
+        return await run(createChatModel(fallbackId, temperature, timeout));
       } catch {
         // 保留主模型的错误继续向上抛
       }

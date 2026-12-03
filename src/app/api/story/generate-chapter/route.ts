@@ -15,10 +15,12 @@ export async function POST(req: Request) {
     const body = await req.json();
     const draft = BookDraftSchema.parse(body.draft);
     const node = OutlineNodeSchema.parse(body.node);
+    const modelId = typeof body.modelId === "string" ? body.modelId : undefined;
     const guide = await generateStructured(
       chapterGuidePrompt,
       { draftJson: JSON.stringify(draft), node: JSON.stringify(node) },
-      ChapterGuideSchema
+      ChapterGuideSchema,
+      modelId
     );
     return Response.json({ guide });
   } catch (error) {

@@ -22,13 +22,15 @@ function extractJson(text: string): string {
 export async function generateStructured<T>(
   template: string,
   values: Record<string, string>,
-  schema: z.ZodType<T>
+  schema: z.ZodType<T>,
+  modelId?: string
 ): Promise<T> {
   const prompt = ChatPromptTemplate.fromTemplate(template);
   const filled = await prompt.format(values);
   const result = await guardedLlm((llm) => llm.invoke(filled), {
     temperature: 0.5,
     timeout: 30000,
+    modelId,
   });
   // 部分模型会返回片段数组，统一序列化为字符串后再提取 JSON。
   const content = typeof result.content === "string" ? result.content : JSON.stringify(result.content);

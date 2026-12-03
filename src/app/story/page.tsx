@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useStoryStore } from "@/store/storyStore";
+import { MODEL_CATALOG } from "@/lib/model-catalog";
 import {
   ChapterGuideSchema,
   OutlineNodeSchema,
@@ -11,6 +12,7 @@ import {
 
 // 可重试的请求描述：记录请求类型与原始文本，便于限流后原样重新发送。
 type PendingRequest =
+  | { kind: "start" }
   | { kind: "chat"; text: string }
   | { kind: "outline" }
   | { kind: "chapter" };
@@ -118,8 +120,17 @@ function guideToText(guide: ChapterGuide) {
  * 统一处理加载状态、流式显示、限流冷却与失败重试。
  */
 export default function StoryGuidePage() {
-  const { draft, setRawIdea, setPhase, setOutline, setChapterGuide, pushChat, resetDraft } =
-    useStoryStore();
+  const {
+    draft,
+    selectedModelId,
+    setSelectedModelId,
+    setRawIdea,
+    setPhase,
+    setOutline,
+    setChapterGuide,
+    pushChat,
+    resetDraft,
+  } = useStoryStore();
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   // 对话流已收到的文本；请求完成后会写入 chatHistory。
@@ -131,6 +142,8 @@ export default function StoryGuidePage() {
   const [cooldown, setCooldown] = useState(0);
   // 保存最近一次请求，供错误提示中的「重试」按钮原样重发。
   const lastRequest = useRef<PendingRequest | null>(null);
+  // 同步请求锁：loading 是异步 state，快速点击时不可靠，用 ref 保证同一时刻只有一个请求。
+  const inFlightRef = useRef(false);
   // 对话区底部锚点，用于自动滚动。
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -147,7 +160,8 @@ export default function StoryGuidePage() {
   }, [cooldown]);
 
   const run = async (request: PendingRequest) => {
-    if (loading || cooldown > 0) return;
+    if (inFlightRef.current || loading || cooldown > 0) return;
+    inFlightRef.current = true;
     setLoading(true);
     setError(null);
     setStreamText("");
@@ -155,14 +169,28 @@ export default function StoryGuidePage() {
 
     let partial = "";
     try {
-      if (request.kind === "chat") {
-        setInput("");
-        // 先把用户消息写入对话，获得即时反馈。
-        pushChat("user", request.text);
+      if (request.kind === "start" || request.kind === "chat") {
+        // 首次引导：把原始脑洞原样作为 userInput，后端据此拼接专属提示词让模型主动提问。
+        const isStart = request.kind === "start";
         const res = await fetch("/api/story/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draft, userInput: request.text }),
+          body: JSON.stringify({
+            draft: isStart
+              ? {
+                  ...draft,
+                  phase: "WORLD_BUILD",
+                  // 把最初脑洞也作为一条用户消息写入历史，供后续对话的模型参考。
+                  chatHistory: [
+                    ...draft.chatHistory,
+                    { role: "user" as const, content: draft.rawIdea },
+                  ],
+                }
+              : draft,
+            userInput: isStart ? draft.rawIdea : request.text,
+            mode: isStart ? "start" : "chat",
+            modelId: selectedModelId,
+          }),
         });
         // 每收到一块文本就更新气泡，实现逐字显示效果。
         const full = await consumeStream(res, (piece) => {
@@ -174,7 +202,7 @@ export default function StoryGuidePage() {
         const res = await fetch("/api/story/generate-outline", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draft }),
+          body: JSON.stringify({ draft, modelId: selectedModelId }),
         });
         const data = await readJson<{ outline: unknown }>(res);
         // 前端再用 Zod 校验一次，防止服务端返回结构意外变化。
@@ -194,7 +222,7 @@ export default function StoryGuidePage() {
         const res = await fetch("/api/story/generate-chapter", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draft, node }),
+          body: JSON.stringify({ draft, node, modelId: selectedModelId }),
         });
         const data = await readJson<{ guide: unknown }>(res);
         const guide = ChapterGuideSchema.parse(data.guide);
@@ -214,6 +242,7 @@ export default function StoryGuidePage() {
         retryable: caught instanceof RequestError ? caught.retryable : false,
       });
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -221,7 +250,10 @@ export default function StoryGuidePage() {
   /** 发送输入框中的问题；Enter 键与非聊天阶段也会复用 run。 */
   const send = async () => {
     const text = input.trim();
-    if (!text || loading || cooldown > 0) return;
+    if (!text || inFlightRef.current || loading || cooldown > 0) return;
+    // 用户消息只在首次发送时写入历史；重试只重发请求，不重复记录。
+    pushChat("user", text);
+    setInput("");
     await run({ kind: "chat", text });
   };
 
@@ -249,6 +281,31 @@ export default function StoryGuidePage() {
           重新开始
         </button>
       </div>
+      {/* 模型切换：选择后持久化，后续所有请求（含重试）都使用所选模型 */}
+      <div className="mb-4 rounded border bg-gray-50 p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="model-select" className="text-sm font-medium text-gray-700">
+            当前模型
+          </label>
+          <select
+            id="model-select"
+            value={selectedModelId}
+            onChange={(e) => setSelectedModelId(e.target.value)}
+            disabled={loading}
+            className="rounded border bg-white px-3 py-1.5 text-sm focus:border-blue-400 focus:outline-none disabled:opacity-50"
+          >
+            {MODEL_CATALOG.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}（{item.provider}）
+              </option>
+            ))}
+          </select>
+          <span className="text-xs text-gray-500">
+            {MODEL_CATALOG.find((item) => item.id === selectedModelId)?.description}
+          </span>
+        </div>
+      </div>
+
       <div className="text-sm text-gray-500 mb-4 flex items-center gap-3">
         当前阶段：{PHASE_LABEL[draft.phase]}
         {NEXT_PHASE[draft.phase] && (
@@ -298,15 +355,16 @@ export default function StoryGuidePage() {
           />
           <button
             onClick={() => {
+              if (inFlightRef.current || loading || cooldown > 0 || !draft.rawIdea.trim()) return;
+              // 把最初脑洞作为第一条用户消息写入历史，界面可见且随草稿持久化。
+              pushChat("user", draft.rawIdea);
               setPhase("WORLD_BUILD");
-              pushChat(
-                "assistant",
-                "好，我们先聊聊世界观相关设定，第一个问题：这个能力是天生的还是意外获得？"
-              );
+              void run({ kind: "start" });
             }}
-            className="mt-2 rounded bg-blue-500 px-4 py-2 text-white hover:bg-blue-600"
+            disabled={loading || cooldown > 0 || !draft.rawIdea.trim()}
+            className="mt-2 rounded bg-blue-500 px-4 py-2 text-white hover:bg-blue-600 disabled:opacity-50"
           >
-            开始引导
+            {loading ? "正在生成引导…" : "开始引导"}
           </button>
         </div>
       )}
