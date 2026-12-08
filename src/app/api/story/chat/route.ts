@@ -29,8 +29,9 @@ export async function POST(req: Request) {
       const recalled = await recallSetting(userInput);
       console.log("🚀 ~ POST ~ recalled:", recalled)
       context = recalled.map((d: { pageContent: string }) => d.pageContent).join("\n");
-    } catch {
-      // 向量化/召回失败时降级为空上下文，不影响正常对话。
+    } catch (error) {
+      // 向量化/召回失败时降级为空上下文，不影响正常对话；但保留日志便于排查。
+      console.error("RAG 入库/召回失败，降级为空上下文:", error);
       context = "";
     }
 
@@ -44,10 +45,10 @@ export async function POST(req: Request) {
     // 首次引导用 startPrompt：用户脑洞原文放在最前面，与系统指令分区明确分隔。
     // 其余访谈继续用 interviewPrompt，沿用阶段/设定/对话历史的填充方式。
     const isStart = body.mode === "start";
-    const prompt = ChatPromptTemplate.fromTemplate(isStart ? startPrompt : interviewPrompt);
+    // 两个模板分别实例化：合并成联合类型会让 format 要求同时传入两套占位符。
     const filled = isStart
-      ? await prompt.format({ userIdea: userInput })
-      : await prompt.format({
+      ? await ChatPromptTemplate.fromTemplate(startPrompt).format({ userIdea: userInput })
+      : await ChatPromptTemplate.fromTemplate(interviewPrompt).format({
           phase: draft.phase,
           // 对话历史由上面的格式化文本单独提供，注入时将其移除以免重复。
           draftJson: JSON.stringify({ ...draft, chatHistory: undefined, ragContext: context }),

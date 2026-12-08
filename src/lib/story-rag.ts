@@ -95,6 +95,7 @@ export async function ingestDraft(draft: BookDraft) {
     .access(storePath())
     .then(() => true)
     .catch(() => false);
+  console.log("🚀 ~ ingestDraft ~ exists:", exists)
   // 指纹一致（设定未变）且库文件存在，就跳过切分与嵌入，节省模型调用开销。
   if (fingerprint === cachedFingerprint && exists) return;
 

@@ -15,6 +15,8 @@ interface StoryState {
   setOutline: (outline: OutlineNode[]) => void;
   setChapterGuide: (guide: ChapterGuide) => void;
   pushChat: (role: "user" | "assistant", content: string) => void;
+  removeChat: (index: number) => void;
+  clearChatHistory: () => void;
   resetDraft: () => void;
 }
 
@@ -61,6 +63,13 @@ export const useStoryStore = create<StoryState>()(
           },
         })),
       pushChat: (role, content) => set((s) => ({ draft: { ...s.draft, chatHistory: [...s.draft.chatHistory, { role, content }] } })),
+      // 按索引删除单条消息；索引来自渲染时的位置，删除后其余消息会前移。
+      removeChat: (index) =>
+        set((s) => ({
+          draft: { ...s.draft, chatHistory: s.draft.chatHistory.filter((_, i) => i !== index) },
+        })),
+      // 清空对话记录，保留其它草稿设定与当前阶段。
+      clearChatHistory: () => set((s) => ({ draft: { ...s.draft, chatHistory: [] } })),
       // 重新生成 id，使新草稿与旧草稿的向量库记录相互隔离。
       resetDraft: () => set({ draft: { ...initDraft, id: crypto.randomUUID() } }),
     }),

@@ -129,6 +129,8 @@ export default function StoryGuidePage() {
     setOutline,
     setChapterGuide,
     pushChat,
+    removeChat,
+    clearChatHistory,
     resetDraft,
   } = useStoryStore();
   const [input, setInput] = useState("");
@@ -268,6 +270,15 @@ export default function StoryGuidePage() {
     lastRequest.current = null;
   };
 
+  /** 只清空对话记录，保留世界观、大纲等草稿设定。 */
+  const clearHistory = () => {
+    if (loading) return;
+    if (!window.confirm("确定清空所有对话消息吗？草稿设定会保留。")) return;
+    clearChatHistory();
+    setStreamText("");
+    setError(null);
+  };
+
   const lastGuide = draft.chapterGuides[draft.chapterGuides.length - 1];
 
   return (
@@ -369,36 +380,65 @@ export default function StoryGuidePage() {
         </div>
       )}
 
-      {/* 对话区：已完成消息 + 正在生成的流式气泡 */}
-      <div className="mb-4 h-80 overflow-y-auto rounded border bg-gray-50 p-4">
-        {draft.chatHistory.length === 0 && !loading && (
-          <div className="text-sm text-gray-400">对话会从这里开始…</div>
-        )}
-        {draft.chatHistory.map((msg, idx) => (
-          <div
-            key={idx}
-            className={`mb-3 flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-          >
-            <div
-              className={`max-w-[85%] rounded-lg px-3 py-2 ${
-                msg.role === "user" ? "bg-blue-500 text-white" : "border bg-white text-gray-800"
-              }`}
+      {/* 对话区：顶部提供清空入口，每条消息可单独删除 */}
+      <div className="mb-4 rounded border bg-gray-50">
+        <div className="flex items-center justify-between border-b px-4 py-2">
+          <span className="text-sm text-gray-500">对话记录</span>
+          {draft.chatHistory.length > 0 && (
+            <button
+              type="button"
+              onClick={clearHistory}
+              disabled={loading}
+              className="text-xs text-gray-500 hover:text-red-600 disabled:opacity-40"
             >
-              <div className="mb-1 text-xs opacity-70">{msg.role === "user" ? "我" : "拾稿"}</div>
-              <div className="whitespace-pre-wrap">{msg.content}</div>
+              清空对话
+            </button>
+          )}
+        </div>
+        <div className="h-80 overflow-y-auto p-4">
+          {draft.chatHistory.length === 0 && !loading && (
+            <div className="text-sm text-gray-400">对话会从这里开始…</div>
+          )}
+          {draft.chatHistory.map((msg, idx) => (
+            <div
+              key={idx}
+              className={`mb-3 flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+            >
+              <div
+                className={`max-w-[85%] rounded-lg px-3 py-2 ${
+                  msg.role === "user" ? "bg-blue-500 text-white" : "border bg-white text-gray-800"
+                }`}
+              >
+                <div className="mb-1 flex items-center justify-between gap-3 text-xs opacity-70">
+                  <span>{msg.role === "user" ? "我" : "拾稿"}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeChat(idx)}
+                    disabled={loading}
+                    aria-label="删除这条消息"
+                    title="删除这条消息"
+                    className={`leading-none disabled:opacity-40 ${
+                      msg.role === "user" ? "text-white hover:text-red-200" : "text-gray-400 hover:text-red-600"
+                    }`}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div className="whitespace-pre-wrap">{msg.content}</div>
+              </div>
             </div>
-          </div>
-        ))}
-        {loading && streamText && (
-          <div className="mb-3 flex justify-start">
-            <div className="max-w-[85%] rounded-lg border bg-white px-3 py-2 text-blue-700">
-              <div className="mb-1 text-xs opacity-70">拾稿</div>
-              <div className="whitespace-pre-wrap">{streamText}</div>
+          ))}
+          {loading && streamText && (
+            <div className="mb-3 flex justify-start">
+              <div className="max-w-[85%] rounded-lg border bg-white px-3 py-2 text-blue-700">
+                <div className="mb-1 text-xs opacity-70">拾稿</div>
+                <div className="whitespace-pre-wrap">{streamText}</div>
+              </div>
             </div>
-          </div>
-        )}
-        {loading && <div className="text-sm text-blue-500">拾稿正在思考…</div>}
-        <div ref={chatEndRef} />
+          )}
+          {loading && <div className="text-sm text-blue-500">拾稿正在思考…</div>}
+          <div ref={chatEndRef} />
+        </div>
       </div>
 
       {/* 访谈阶段：回答问题；进入核心冲突阶段后可触发生成大纲 */}
