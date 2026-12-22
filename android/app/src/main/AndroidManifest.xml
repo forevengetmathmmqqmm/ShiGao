@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  XML 声明：
+  - version="1.0" 表示使用 XML 1.0 规范
+  - encoding="utf-8" 表示文件字符编码为 UTF-8
+  注意：XML 声明必须是文件第一行，前面不能出现任何字符（包括注释）
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!--
+    manifest：清单文件的根元素，每个应用有且只有一个
+    xmlns:android="http://schemas.android.com/apk/res/android"
+      声明 android 命名空间，使文件能使用 android:xxx 形式的属性
+      该 URI 是 Android 系统固定的标准值，不可修改
+  -->
+
+  <!--
+    uses-permission：声明应用所需的系统权限
+    android:name="android.permission.INTERNET" 表示申请联网权限
+    缺少此权限，应用将无法进行网络访问（如 HTTP 请求）
+  -->
+  <uses-permission android:name="android.permission.INTERNET" />
+
+  <!--
+    application：声明应用的全局配置，一个 manifest 中只能有一个
+    属性说明：
+    - android:allowBackup="true"：是否允许系统备份/恢复应用数据（true 允许）
+    - android:icon="@android:drawable/sym_def_app_icon"：应用图标，引用 Android 系统内置图标资源
+    - android:label="@string/app_name"：应用名称，引用 res/values/strings.xml 中的 app_name 字符串
+    - android:networkSecurityConfig="@xml/network_security_config"：网络安全配置，引用 res/xml/network_security_config.xml
+    - android:supportsRtl="true"：是否支持从右到左（RTL）布局，用于适配阿拉伯语等语言
+    - android:theme="@style/Theme.Shigao"：应用默认主题，引用 styles.xml 中定义的 Theme.Shigao 样式
+  -->
+  <application
+      android:allowBackup="true"
+      android:icon="@android:drawable/sym_def_app_icon"
+      android:label="@string/app_name"
+      android:networkSecurityConfig="@xml/network_security_config"
+      android:supportsRtl="true"
+      android:theme="@style/Theme.Shigao">
+
+    <!--
+      activity：声明一个界面组件，是应用与用户交互的基本单元
+      属性说明：
+      - android:name=".MainActivity"：Activity 的完整类名；开头的 "." 表示相对包名，即 <包名>.MainActivity
+      - android:exported="true"：是否允许其他应用启动该 Activity；作为启动入口必须显式声明（Android 12 起为强制要求）
+      - android:label="@string/app_name"：该 Activity 的标题，引用字符串资源
+      - android:theme="@style/Theme.Shigao"：该 Activity 的主题，优先级高于 application 上的默认主题
+    -->
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Shigao">
+      <!--
+        intent-filter：意图过滤器，声明该 Activity 可以响应哪些隐式意图
+        此处 MAIN + LAUNCHER 的组合是应用启动入口的标准写法
+      -->
+      <intent-filter>
+        <!--
+          action：声明动作类型
+          android:name="android.intent.action.MAIN" 表示这是应用的主入口动作
+        -->
+        <action android:name="android.intent.action.MAIN" />
+        <!--
+          category：声明意图类别
+          android:name="android.intent.category.LAUNCHER" 表示在桌面启动器中显示图标，用户点击即可启动
+        -->
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+  </application>
+
+</manifest>

@@ -1,3 +1,11 @@
 node_modules
 .next
 .env.local
+
+# Android
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+android/.idea/
+android/*.iml
