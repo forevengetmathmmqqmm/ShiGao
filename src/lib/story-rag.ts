@@ -29,6 +29,7 @@ function draftFingerprint(draft: BookDraft) {
   return JSON.stringify([
     draft.id,
     draft.rawIdea,
+    draft.worldviewMd,
     draft.worldSetting,
     draft.characters,
     draft.coreConflict,
@@ -48,6 +49,7 @@ export async function ingestDraft(draft: BookDraft) {
 
   const textBlocks = [
     `原始脑洞：${draft.rawIdea}`,
+    `世界观设定文档：${draft.worldviewMd}`,
     `世界观：${JSON.stringify(draft.worldSetting)}`,
     `人物：${JSON.stringify(draft.characters)}`,
     `核心冲突：${draft.coreConflict}`,

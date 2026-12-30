@@ -54,6 +54,9 @@ export const BookDraftSchema = z.object({
   title: z.string().default("未命名书稿"),
   rawIdea: z.string(),
   phase: PhaseEnum,
+  /** 由脑洞直接扩展生成的完整世界观 Markdown 文档（新流程的核心产出）。 */
+  worldviewMd: z.string().default(""),
+  /** 兼容旧草稿的键值对世界观；新流程以 worldviewMd 为准。 */
   worldSetting: z.record(z.string(), z.string()),
   characters: z.array(CharacterSchema),
   coreConflict: z.string(),

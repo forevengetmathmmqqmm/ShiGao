@@ -6,7 +6,9 @@ import { ChapterGuideSchema, OutlineNodeSchema } from "@/lib/story-schema";
 
 // 可重试的请求描述：记录请求类型与原始文本，便于限流后原样重新发送。
 export type PendingRequest =
-  | { kind: "start" }
+  | { kind: "worldview" }
+  | { kind: "worldview-adjust"; text: string }
+  | { kind: "worldview-regen"; avoid: string }
   | { kind: "chat"; text: string }
   | { kind: "outline" }
   | { kind: "chapter" };
@@ -76,13 +78,15 @@ function describeError(error: unknown) {
 
 /**
  * 创作助手的请求编排 hook：统一处理流式显示、加载状态、限流冷却与失败重试。
- * 页面只负责渲染，业务动作（发起引导/对话/生成大纲与章节指引）由此 hook 提供。
+ * 页面只负责渲染，业务动作（生成/调整/否定世界观、访谈、生成大纲与章节指引）由此 hook 提供。
  */
 export function useStoryChat() {
   const {
     draft,
     selectedModelId,
     setPhase,
+    setWorldviewMd,
+    rejectWorldview,
     setOutline,
     setChapterGuide,
     pushChat,
@@ -92,7 +96,7 @@ export function useStoryChat() {
 
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  // 对话流已收到的文本；请求完成后会写入 chatHistory。
+  // 对话流/世界观流已收到的文本；请求完成后会写入 chatHistory 或 worldviewMd。
   const [streamText, setStreamText] = useState("");
   // 大纲或章节指导的展示文本。
   const [resultText, setResultText] = useState("");
@@ -111,7 +115,7 @@ export function useStoryChat() {
     return () => window.clearTimeout(timer);
   }, [cooldown]);
 
-  /** 发起一次请求：访谈对话、生成大纲或生成章节指引。 */
+  /** 发起一次请求：世界观生成/调整/否定重生成、访谈对话、生成大纲或生成章节指引。 */
   const run = async (request: PendingRequest) => {
     if (inFlightRef.current || loading || cooldown > 0) return;
     inFlightRef.current = true;
@@ -119,19 +123,61 @@ export function useStoryChat() {
     setError(null);
     setStreamText("");
     lastRequest.current = request;
+    // 从 store 取最新草稿，避免同一事件内先 setRawIdea 后闭包仍是旧值。
+    const current = useStoryStore.getState().draft;
 
     let partial = "";
     try {
-      if (request.kind === "start" || request.kind === "chat") {
-        // 首次引导：把原始脑洞原样作为 userInput，后端据此拼接专属提示词让模型主动提问。
-        const isStart = request.kind === "start";
+      if (
+        request.kind === "worldview" ||
+        request.kind === "worldview-adjust" ||
+        request.kind === "worldview-regen"
+      ) {
+        // 世界观生成/调整/否定重生成：后端流式返回完整 Markdown 文档，完成后写回 worldviewMd。
+        const mode =
+          request.kind === "worldview"
+            ? "worldview"
+            : request.kind === "worldview-adjust"
+              ? "adjust"
+              : "regenerate";
         const res = await fetch("/api/story/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            ideaId: draft.id,
-            userInput: isStart ? draft.rawIdea : request.text,
-            mode: isStart ? "start" : "chat",
+            ideaId: current.id,
+            userInput: request.kind === "worldview-adjust" ? request.text : "",
+            mode,
+            avoid: request.kind === "worldview-regen" ? request.avoid : undefined,
+            rawIdea: current.rawIdea,
+            worldviewMd: current.worldviewMd,
+            modelId: selectedModelId,
+          }),
+        });
+        const full = await consumeStream(res, (piece) => {
+          partial += piece;
+          setStreamText(partial);
+        });
+        if (full.trim()) {
+          setWorldviewMd(full.trim());
+          // 聊天区只记录调整轨迹，不重复展示整份 Markdown 文档。
+          const note =
+            request.kind === "worldview"
+              ? "已根据脑洞生成完整世界观文档，可在上方查看、调整或完全否定重生成。"
+              : request.kind === "worldview-adjust"
+                ? "已按你的意见更新世界观文档，可在上方查看。"
+                : "已完全否定上一套世界观，并重新生成了一套新方案，可在上方查看。";
+          pushChat("assistant", note);
+        }
+      } else if (request.kind === "chat") {
+        const res = await fetch("/api/story/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ideaId: current.id,
+            userInput: request.text,
+            mode: "chat",
+            rawIdea: current.rawIdea,
+            worldviewMd: current.worldviewMd,
             modelId: selectedModelId,
           }),
         });
@@ -176,7 +222,17 @@ export function useStoryChat() {
       }
     } catch (caught) {
       // 流中途失败时保留已经收到的部分回答，避免内容丢失。
-      if (partial.trim()) pushChat("assistant", partial);
+      if (partial.trim()) {
+        if (
+          request.kind === "worldview" ||
+          request.kind === "worldview-adjust" ||
+          request.kind === "worldview-regen"
+        ) {
+          setWorldviewMd(partial.trim());
+        } else {
+          pushChat("assistant", partial);
+        }
+      }
       const limited = caught instanceof RequestError && caught.status === 429;
       // 触发限流时冷却 5 秒，并在错误提示中显示重试按钮。
       if (limited) setCooldown(5);
@@ -190,6 +246,35 @@ export function useStoryChat() {
     }
   };
 
+  /** 输入原始脑洞并直接扩展生成完整世界观文档。 */
+  const start = () => {
+    const current = useStoryStore.getState().draft;
+    if (inFlightRef.current || loading || cooldown > 0 || !current.rawIdea.trim()) return;
+    pushChat("user", current.rawIdea);
+    // 修改脑洞时本就处于 WORLD_BUILD，无需再写阶段，避免额外落库。
+    if (current.phase !== "WORLD_BUILD") setPhase("WORLD_BUILD");
+    void run({ kind: "worldview" });
+  };
+
+  /** 按用户意见调整整套世界观（输出完整新版文档）。 */
+  const adjustWorldview = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || inFlightRef.current || loading || cooldown > 0) return;
+    pushChat("user", trimmed);
+    await run({ kind: "worldview-adjust", text: trimmed });
+  };
+
+  /**
+   * 完全否定当前世界观：清空世界观及基于它生成的全部设定，
+   * 再把被否定的方向交给模型，基于原脑洞重新扩展一套明显不同的新方案。
+   */
+  const rejectAndRegenerate = () => {
+    if (inFlightRef.current || loading || cooldown > 0) return;
+    const avoid = draft.worldviewMd.trim() || JSON.stringify(draft.worldSetting);
+    rejectWorldview();
+    void run({ kind: "worldview-regen", avoid });
+  };
+
   /** 发送输入框中的问题；Enter 键也会复用此方法。 */
   const send = async () => {
     const text = input.trim();
@@ -198,15 +283,6 @@ export function useStoryChat() {
     pushChat("user", text);
     setInput("");
     await run({ kind: "chat", text });
-  };
-
-  /** 输入原始脑洞并启动首次引导。 */
-  const start = () => {
-    if (inFlightRef.current || loading || cooldown > 0 || !draft.rawIdea.trim()) return;
-    // 把最初脑洞作为第一条用户消息写入历史，界面可见且随草稿持久化。
-    pushChat("user", draft.rawIdea);
-    setPhase("WORLD_BUILD");
-    void run({ kind: "start" });
   };
 
   /** 开启新脑洞：归档当前脑洞到集锦，并重置界面状态。 */
@@ -238,8 +314,10 @@ export function useStoryChat() {
     lastRequest,
     canSubmit: !loading && cooldown === 0,
     run,
-    send,
     start,
+    adjustWorldview,
+    rejectAndRegenerate,
+    send,
     restart,
     clearHistory,
     dismissError: () => setError(null),

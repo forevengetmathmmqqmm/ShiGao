@@ -46,6 +46,7 @@ export async function POST(req: Request) {
           title: "未命名书稿",
           rawIdea: "",
           phase: "IDEA_INPUT",
+          worldviewMd: "",
           worldSetting: {},
           characters: [],
           coreConflict: "",

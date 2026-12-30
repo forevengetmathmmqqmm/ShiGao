@@ -42,12 +42,17 @@ export function buildWritingSections(d: BookDraft): WritingSection[] {
   if (d.rawIdea.trim()) {
     sections.push({ title: "原始脑洞", content: d.rawIdea });
   }
-  const world = Object.entries(d.worldSetting).filter(([, v]) => v.trim());
-  if (world.length) {
-    sections.push({
-      title: "世界观设定",
-      content: world.map(([k, v]) => `【${k}】${v}`).join("\n\n"),
-    });
+  // 新流程以世界观 Markdown 文档为准；旧草稿回退到键值对设定。
+  if (d.worldviewMd.trim()) {
+    sections.push({ title: "世界观设定", content: d.worldviewMd.trim() });
+  } else {
+    const world = Object.entries(d.worldSetting).filter(([, v]) => v.trim());
+    if (world.length) {
+      sections.push({
+        title: "世界观设定",
+        content: world.map(([k, v]) => `【${k}】${v}`).join("\n\n"),
+      });
+    }
   }
   if (d.characters.length) {
     sections.push({
@@ -87,10 +92,31 @@ export function buildWritingSections(d: BookDraft): WritingSection[] {
   return sections;
 }
 
+/** 聊天记录展示项：role/content 与 chatHistory 一致，isIdea 标记补展示的原始脑洞。 */
+export interface ChatDisplayItem {
+  role: "user" | "assistant";
+  content: string;
+  /** 由 rawIdea 补到开头的脑洞消息，不对应 chatHistory 中的真实消息，不参与删除。 */
+  isIdea?: boolean;
+}
+
+/**
+ * 构造聊天记录展示列表：若 rawIdea 尚未出现在 chatHistory 中，则把它补到最前面作为第一条「我」的消息。
+ * 这样历史/导入/清空过对话的脑洞，在聊天记录里也能看到最初的脑洞，且不会与 start() 写入的那条重复。
+ */
+export function buildChatDisplay(d: BookDraft): ChatDisplayItem[] {
+  const items: ChatDisplayItem[] = d.chatHistory.map((msg) => ({ ...msg }));
+  const idea = d.rawIdea.trim();
+  if (idea && !d.chatHistory.some((msg) => msg.role === "user" && msg.content.trim() === idea)) {
+    items.unshift({ role: "user", content: d.rawIdea, isIdea: true });
+  }
+  return items;
+}
+
 /** 统计单个脑洞的写作产出条目总数。 */
 export function writingCount(d: BookDraft) {
   return (
-    Object.keys(d.worldSetting).length +
+    (d.worldviewMd.trim() ? 1 : Object.keys(d.worldSetting).length) +
     d.characters.length +
     d.outline.length +
     d.chapterGuides.length +

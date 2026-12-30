@@ -29,7 +29,6 @@ export function shouldRetry(error: unknown): boolean {
     message?: string;
   } | null;
   const message = err?.message ?? "";
-  console.log("🚀 ~ shouldRetry ~ message:", message)
 
   // 余额不足虽然返回 429，但重试无意义。
   if (/insufficient_quota|billing|credit balance/i.test(message)) return false;
@@ -63,6 +62,11 @@ export function describeApiError(error: unknown): ApiErrorInfo {
     return { status: 429, message: "模型当前访问量较大，请稍后再试。", retryable: true };
   }
 
+  const message = (error as { message?: string } | null)?.message ?? "";
+  if (/DATABASE_URL|ECONNREFUSED|relation|connect|password|pgvector/i.test(message)) {
+    return { status: 503, message: "数据库连接失败，请检查 DATABASE_URL 与 PostgreSQL 服务状态。", retryable: true };
+  }
+
   return { status: 500, message: "服务暂时不可用，请稍后重试。", retryable: true };
 }
 
@@ -71,6 +75,8 @@ export function describeApiError(error: unknown): ApiErrorInfo {
  * 限流时附带 Retry-After 响应头，建议客户端 30 秒后再试。
  */
 export function apiErrorResponse(error: unknown): Response {
+  // 兜底 500 会隐藏真实异常，务必在服务端日志中打印完整错误供排查。
+  console.error("[API 错误]", error);
   const info = describeApiError(error);
   return Response.json(
     { error: info.message, retryable: info.retryable },

@@ -9,6 +9,7 @@ export function ChatBubble({
   streaming = false,
   compact = false,
   mb = 3,
+  label,
 }: {
   role: "user" | "assistant";
   content: string;
@@ -18,6 +19,8 @@ export function ChatBubble({
   compact?: boolean;
   /** 底部外边距档位：3 对应 mb-3，4 对应 mb-4。 */
   mb?: 3 | 4;
+  /** 自定义发送者标签，默认按 role 显示「我」/「拾稿」。 */
+  label?: string;
 }) {
   const isUser = role === "user";
   const bubbleClass = streaming
@@ -32,7 +35,7 @@ export function ChatBubble({
     <div className={`${mb === 4 ? "mb-4" : "mb-3"} flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div className={`max-w-[85%] rounded-lg px-3 py-2 ${bubbleClass}`}>
         <div className="mb-1 flex items-center justify-between gap-3 text-xs opacity-70">
-          <span>{isUser ? "我" : "拾稿"}</span>
+          <span>{label ?? (isUser ? "我" : "拾稿")}</span>
           {onDelete && (
             <button
               type="button"

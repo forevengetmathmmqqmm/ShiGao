@@ -19,6 +19,10 @@ interface StoryState {
   setSelectedModelId: (id: string) => void;
   setPhase: (p: Phase) => void;
   setRawIdea: (idea: string) => void;
+  /** 写入大模型生成/调整后的完整世界观 Markdown 文档。 */
+  setWorldviewMd: (md: string) => void;
+  /** 完全否定当前世界观：清空世界观及基于它生成的全部设定，保留原始脑洞。 */
+  rejectWorldview: () => void;
   addWorldItem: (key: string, val: string) => void;
   addCharacter: (c: Character) => void;
   setConflict: (s: string) => void;
@@ -51,6 +55,7 @@ function makeEmptyDraft(): BookDraft {
     title: DEFAULT_TITLE,
     rawIdea: "",
     phase: "IDEA_INPUT",
+    worldviewMd: "",
     worldSetting: {},
     characters: [],
     coreConflict: "",
@@ -70,8 +75,9 @@ function hasContent(d: BookDraft): boolean {
       d.chapterGuides.length ||
       d.characters.length ||
       Object.keys(d.worldSetting).length ||
+      d.worldviewMd.trim() ||
       d.coreConflict.trim()
-  );
+      );
 }
 
 /** 首次用原始脑洞生成标题，避免集锦列表里全是「未命名书稿」。 */
@@ -224,6 +230,20 @@ export const useStoryStore = create<StoryState>()((set, get) => ({
   },
   setPhase: (p) => updateActive(set, (d) => ({ ...d, phase: p })),
   setRawIdea: (idea) => updateActive(set, (d) => withAutoTitle({ ...d, rawIdea: idea })),
+  setWorldviewMd: (md) => updateActive(set, (d) => ({ ...d, worldviewMd: md })),
+  rejectWorldview: () =>
+    updateActive(set, (d) => ({
+      ...d,
+      phase: "WORLD_BUILD",
+      worldviewMd: "",
+      worldSetting: {},
+      characters: [],
+      coreConflict: "",
+      outline: [],
+      chapterGuides: [],
+      hooks: [],
+      chatHistory: [],
+    })),
   addWorldItem: (k, v) =>
     updateActive(set, (d) => ({ ...d, worldSetting: { ...d.worldSetting, [k]: v } })),
   addCharacter: (c) =>

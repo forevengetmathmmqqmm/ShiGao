@@ -129,7 +129,7 @@ curl http://127.0.0.1:3000/api/ideas
 
 首次打开页面会自动建表；若浏览器留有旧版 localStorage 脑洞，也会自动迁移进数据库。
 
-## 五、数据库可视化（Navicat + SSH 隧道）
+## 五、数据库可视化与本地调试（SSH 隧道）
 
 PostgreSQL 只监听 `127.0.0.1`，不开放公网 5432，用 SSH 隧道连接最安全。
 
@@ -163,6 +163,46 @@ sudo -u postgres psql -d shigao -c "SELECT id, title, phase, updated_at FROM ide
 sudo -u postgres psql -d shigao -c "SELECT idea_id, count(*) FROM documents GROUP BY idea_id;"
 ```
 
+### 本地调试连接服务器数据库（SSH 隧道）
+
+本地 `npm run dev` 时，应用通过 `.env.local` 的 `DATABASE_URL=postgresql://shigao:密码@127.0.0.1:5432/shigao` 连库。要让本地接口直接读写服务器数据库，用 SSH 隧道把本地 `5432` 转发到服务器的 `127.0.0.1:5432`，`DATABASE_URL` 无需修改。
+
+1. 配置 SSH 别名与免密（一次性，在本地 Mac 执行）：
+
+```bash
+# ~/.ssh/config
+Host shigao-pg
+  HostName 121.196.108.66
+  User root
+  ServerAliveInterval 60
+  ServerAliveCountMax 3
+  ExitOnForwardFailure yes
+```
+
+```bash
+chmod 600 ~/.ssh/config
+ssh-copy-id -i ~/.ssh/id_ed25519.pub root@121.196.108.66   # 输入一次服务器 root 密码
+ssh shigao-pg 'echo SSH_OK; pg_isready -h 127.0.0.1 -p 5432'  # 验证免密与数据库
+```
+
+2. `package.json` 的 `dev` 脚本已集成隧道，一条命令同时拉起隧道与 Next.js 服务，按 `Ctrl+C` 时通过 `trap` 自动关闭隧道：
+
+```json
+"dev": "bash -c 'ssh -N -L 5432:127.0.0.1:5432 shigao-pg & TUNNEL_PID=$!; trap \"kill $TUNNEL_PID 2>/dev/null\" EXIT; next dev'"
+```
+
+单独开隧道（不跑 dev 时，如本地联调）：
+
+```bash
+ssh -N -L 5432:127.0.0.1:5432 shigao-pg
+```
+
+启动后 `curl http://127.0.0.1:3000/api/ideas` 返回 `{"drafts":[...]}` 即连通，页面点「重试加载」。
+
+> 后台 `ssh` 拿不到密码输入终端，必须先配免密，否则隧道会认证失败退出、页面报「数据库连接失败」。
+> Navicat 的 SSH 隧道只服务于 Navicat 自身（随机高位端口），不能给本地应用复用；需单独开上述隧道。
+> 本地调试直连的是生产库，读写/自动迁移/删除都会直接作用在线上数据，建议仅在需要联调线上数据时使用，平时用本地独立 PostgreSQL 更安全。
+
 ## 六、后续代码更新
 
 改动代码后，只需本地重新构建、重传 `.next`、重启服务，无需重装依赖：
@@ -193,7 +233,7 @@ curl http://127.0.0.1:3000/api/ideas  # 检查数据库连通
 
 # 项目结构说明
 
-「拾稿」是一个基于 Next.js 15（App Router）+ TypeScript + Tailwind CSS v4 的小说创作引导助手：通过分阶段访谈把脑洞落地为设定、大纲与章节指引，并通过「脑洞集锦」管理所有历史脑洞。数据统一存于 PostgreSQL（含 pgvector 向量检索），LLM 调用基于 LangChain。
+「拾稿」是一个基于 Next.js 15（App Router）+ TypeScript + Tailwind CSS v4 的小说创作引导助手：输入脑洞后由大模型直接扩展为一套完整的世界观 Markdown 文档，支持对话调整、手动编辑、完全否定重生成与 .md 文档下载；确认世界观后再通过人物/核心冲突访谈落地大纲与章节指引，并通过「脑洞集锦」管理所有历史脑洞。数据统一存于 PostgreSQL（含 pgvector 向量检索），LLM 调用基于 LangChain。
 
 ## 顶层目录
 
@@ -225,15 +265,17 @@ src/
 │       ├── ideas/route.ts       # 脑洞 CRUD：GET 列表 / POST 新建或导入 / PATCH 保存 / DELETE 删除
 │       ├── models/route.ts      # 返回已配置密钥的模型列表
 │       └── story/
-│           ├── chat/route.ts             # 访谈对话（读库 → RAG 召回 → 流式返回）
+│           ├── chat/route.ts             # 世界观生成/调整/否定重生成 + 后续阶段访谈（流式返回）
+│           ├── worldview-md/route.ts     # 按 ideaId 返回世界观 Markdown 文档（inline 查看 / download=1 下载）
 │           ├── generate-outline/route.ts # 按 ideaId 生成带理由的大纲
 │           └── generate-chapter/route.ts # 按 ideaId 生成章节指导
 │
 ├── hooks/
-│   └── useStoryChat.ts          # 创作页请求编排：流式消费、加载/冷却/重试、引导/对话/生成动作
+│   └── useStoryChat.ts          # 创作页请求编排：流式消费、加载/冷却/重试、世界观与访谈/生成动作
 │
 ├── components/                  # 可复用的展示组件（两页面共用）
 │   ├── ChatBubble.tsx           # 单条对话气泡（支持删除按钮、流式样式、紧凑回看样式）
+│   ├── MarkdownDoc.tsx          # 世界观 Markdown 文档：预览/编辑/复制/下载 .md
 │   └── WritingSections.tsx      # 写作记录分区卡片 + 一键复制全部
 │
 ├── store/
@@ -258,9 +300,9 @@ src/
 
 ## 核心数据流
 
-1. **创作流程**：`IDEA_INPUT`（输入脑洞）→ `WORLD_BUILD`（世界观）→ `CHARACTER`（人物）→ `CONFLICT`（核心冲突）→ `OUTLINE`（大纲）→ `CHAPTER_GUIDE`（章节指引）。阶段定义在 `story-schema.ts` 的 `PhaseEnum`，界面文案在 `story-format.ts`。
+1. **创作流程**：`IDEA_INPUT`（输入脑洞）→ `WORLD_BUILD`（大模型直接扩展生成完整世界观 Markdown 文档，可对话调整、手动编辑、完全否定重生成，确认后推进）→ `CHARACTER`（人物）→ `CONFLICT`（核心冲突）→ `OUTLINE`（大纲）→ `CHAPTER_GUIDE`（章节指引）。阶段定义在 `story-schema.ts` 的 `PhaseEnum`，界面文案在 `story-format.ts`。世界观全文存于 `BookDraft.worldviewMd`，`/api/story/worldview-md?ideaId=...` 可直接打开或下载 `.md` 文档。
 2. **数据权威源**：PostgreSQL 的 `ideas` 表以 `draft_json`（JSONB）存整份 `BookDraft`；前端 `storyStore.ts` 通过串行保存队列把每次草稿变更 `PATCH /api/ideas` 落库，并保留 `selectedModelId` / `activeId` 等偏好在 localStorage。首次打开页面时自动把旧版 localStorage 脑洞迁入数据库。
-3. **RAG 向量**：`story-rag.ts` 将草稿中的设定字段（脑洞、世界观、人物、冲突、伏笔）切分、用 `BAAI/bge-m3` 向量化后存入 `documents` 表，严格按 `idea_id` 隔离；指纹存于 `ideas.rag_fingerprint`，设定未变则跳过重复嵌入。对话接口召回同脑洞最相关的设定片段注入提示词，仅作上下文增强，不代写正文。
+3. **RAG 向量**：`story-rag.ts` 将草稿中的设定字段（脑洞、世界观 Markdown 文档、人物、冲突、伏笔）切分、用 `BAAI/bge-m3` 向量化后存入 `documents` 表，严格按 `idea_id` 隔离；指纹存于 `ideas.rag_fingerprint`，设定未变则跳过重复嵌入。否定世界观或调整文档后指纹变化会自动重建向量。后续阶段访谈接口召回同脑洞最相关的设定片段注入提示词，仅作上下文增强，不代写正文。
 4. **模型调用**：所有 LLM 请求经 `guardedLlm` 串行排队、最小间隔节流、限流指数退避重试，主模型持续失败时降级到备用模型；密钥从 `.env.local` 读取，`/api/models` 只返回已配置密钥的模型。
 
 ## 数据库表
@@ -273,5 +315,5 @@ src/
 ## 扩展指引
 
 - **加模型**：在 `model-catalog.ts` 增加一项，并在 `.env.local` 配置对应 `apiKeyEnv`；`/api/models` 与模型切换控件自动生效。
-- **改提示词**：编辑 `story-prompt.ts` 的四个模板，注意占位符与调用方 `format()` 参数保持一致。
+- **改提示词**：编辑 `story-prompt.ts` 的模板（`worldviewPrompt` / `worldviewAdjustPrompt` / `interviewPrompt` / `outlinePrompt` / `chapterGuidePrompt`），注意占位符与调用方 `format()` 参数保持一致。
 - **加页面**：在 `app/` 下新建路由目录并放 `page.tsx`；页面通过 `useStoryStore()` 读写脑洞，记得在 `useEffect` 中调用 `hydrate()` 加载服务端数据。复杂的请求/交互逻辑抽到 `hooks/`，可复用的展示 UI 抽到 `components/`，让 `app/` 下的路由文件保持为薄入口。

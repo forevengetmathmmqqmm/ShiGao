@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useStoryStore } from "@/store/storyStore";
 import { ChatBubble } from "@/components/ChatBubble";
 import { WritingSections } from "@/components/WritingSections";
-import { PHASE_LABEL, buildWritingSections, writingCount } from "@/lib/story-format";
+import { PHASE_LABEL, buildChatDisplay, buildWritingSections, writingCount } from "@/lib/story-format";
 import type { BookDraft } from "@/lib/story-schema";
 
 type Tab = "chat" | "writing";
@@ -194,7 +194,7 @@ export default function IdeasPage() {
                       <span className="rounded bg-gray-100 px-1.5 py-0.5">
                         {PHASE_LABEL[d.phase]}
                       </span>
-                      <span>对话 {d.chatHistory.length}</span>
+                      <span>对话 {buildChatDisplay(d).length}</span>
                       <span>写作 {writingCount(d)}</span>
                     </div>
                   </div>
@@ -219,7 +219,7 @@ export default function IdeasPage() {
                     <span className="rounded bg-blue-50 px-2 py-0.5 text-blue-700">
                       {PHASE_LABEL[active.phase]}
                     </span>
-                    <span>聊天 {active.chatHistory.length} 条</span>
+                    <span>聊天 {buildChatDisplay(active).length} 条</span>
                     <span>写作 {buildWritingSections(active).length} 组</span>
                   </div>
                 </div>
@@ -254,15 +254,25 @@ export default function IdeasPage() {
 
               {tab === "chat" ? (
                 <div className="max-h-[65vh] overflow-y-auto p-5">
-                  {active.chatHistory.length === 0 ? (
-                    <div className="py-12 text-center text-sm text-gray-400">
-                      这个脑洞还没有聊天记录
-                    </div>
-                  ) : (
-                    active.chatHistory.map((msg, idx) => (
-                      <ChatBubble key={idx} role={msg.role} content={msg.content} compact mb={4} />
-                    ))
-                  )}
+                  {(() => {
+                    const display = buildChatDisplay(active);
+                    return display.length === 0 ? (
+                      <div className="py-12 text-center text-sm text-gray-400">
+                        这个脑洞还没有聊天记录
+                      </div>
+                    ) : (
+                      display.map((msg, idx) => (
+                        <ChatBubble
+                          key={idx}
+                          role={msg.role}
+                          content={msg.content}
+                          label={msg.isIdea ? "脑洞" : undefined}
+                          compact
+                          mb={4}
+                        />
+                      ))
+                    );
+                  })()}
                 </div>
               ) : (
                 <div className="max-h-[65vh] overflow-y-auto p-5">
